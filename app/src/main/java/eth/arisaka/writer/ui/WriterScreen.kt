@@ -27,7 +27,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -73,6 +79,7 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
     var imageAlt by remember { mutableStateOf("") }
     var imageUrl by remember { mutableStateOf("") }
     var pendingOpenRevision by remember { mutableStateOf<Int?>(null) }
+    var pendingDelete by remember { mutableStateOf<PostSummary?>(null) }
     val richState = rememberRichTextState()
 
     LaunchedEffect(state.documentRevision) {
@@ -148,6 +155,15 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         Spacer(Modifier.width(10.dp))
                     }
                     if (showEditor) {
+                        val openSha = state.document.sha
+                        if (openSha != null && pendingOpenRevision == null) {
+                            IconButton(
+                                onClick = {
+                                    pendingDelete = PostSummary(state.document.slug, state.document.title, sha = openSha)
+                                },
+                                enabled = !state.busy,
+                            ) { Icon(Icons.Outlined.Delete, contentDescription = "删除") }
+                        }
                         TextButton(
                             onClick = {
                                 if (sourceMode) {
@@ -217,7 +233,6 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         CircularProgressIndicator()
-                        Text("正在打开文章…", style = MaterialTheme.typography.titleMedium)
                         Feedback(state)
                     }
                 }
@@ -245,9 +260,33 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         onAction(WriterAction.OpenPost(slug))
                         showEditor = true
                     },
+                    onDelete = { post -> pendingDelete = post },
                 )
             }
         }
+    }
+
+    pendingDelete?.let { post ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除文章？") },
+            text = { Text(post.title?.takeIf(String::isNotBlank) ?: post.slug) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val sha = post.sha
+                        pendingDelete = null
+                        if (sha != null) {
+                            showEditor = false
+                            onAction(WriterAction.DeletePost(post.slug, sha))
+                        }
+                    },
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            },
+        )
     }
 
     if (showLinkDialog) {
@@ -317,11 +356,6 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text(
-                        "当前编辑器在富文本区以占位显示图片，可在源码模式检查链接。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             },
             confirmButton = {
@@ -354,11 +388,6 @@ private fun ConnectionPage(
     ) {
         Spacer(Modifier.height(44.dp))
         Text("Arisaka Writer", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "在手机上写作，通过 GitHub 保存到 arisaka.eth。",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Feedback(state)
         if (state.deviceAuth == null) {
             Button(
@@ -375,22 +404,17 @@ private fun ConnectionPage(
                     modifier = Modifier.fillMaxWidth().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("设备验证码", style = MaterialTheme.typography.labelLarge)
                     Text(
                         state.deviceAuth.userCode,
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        "有效至 ${state.deviceAuth.expiresAt}",
-                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
             Button(
                 onClick = { onAction(WriterAction.OpenVerification) },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("打开 GitHub 验证页面") }
+            ) { Text("打开 GitHub") }
         }
     }
 }
@@ -401,6 +425,7 @@ private fun LibraryPage(
     onAction: (WriterAction) -> Unit,
     onContinueDraft: () -> Unit,
     onOpen: (String) -> Unit,
+    onDelete: (PostSummary) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -409,13 +434,13 @@ private fun LibraryPage(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("文章库", style = MaterialTheme.typography.headlineMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "已连接 ${state.account}",
+                        "@${state.account}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -429,26 +454,19 @@ private fun LibraryPage(
                     OutlinedButton(
                         onClick = onContinueDraft,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("继续当前文章") }
+                    ) { Text("继续编辑") }
                 }
                 HorizontalDivider()
             }
         }
         if (state.posts.isEmpty()) {
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("还没有文章", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "点击右下角的＋开始写作。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                Text(
+                    "暂无文章",
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         } else {
             items(state.posts, key = { it.slug }) { post ->
@@ -456,31 +474,46 @@ private fun LibraryPage(
                     modifier = Modifier.fillMaxWidth().clickable { onOpen(post.slug) },
                     shape = RoundedCornerShape(22.dp),
                 ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            post.title?.takeIf(String::isNotBlank) ?: post.slug,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(
-                                post.slug,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                post.title?.takeIf(String::isNotBlank) ?: post.slug,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (post.draft == true) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    "草稿",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    post.slug,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (post.draft == true) {
+                                    Text(
+                                        "草稿",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
+                        }
+                        IconButton(onClick = { onOpen(post.slug) }, enabled = !state.busy) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "编辑")
+                        }
+                        IconButton(onClick = { onDelete(post) }, enabled = !state.busy && post.sha != null) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = "删除",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 }
@@ -504,26 +537,6 @@ private fun EditorPage(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Feedback(state)
-        if (state.account == null) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text(
-                    "登录 GitHub 后可保存到文章仓库。",
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("文章信息", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "填写标题和路径，正文会保存为 Markdown。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         OutlinedTextField(
             value = document.title,
             onValueChange = { onDocumentChange(document.copy(title = it)) },
@@ -534,13 +547,8 @@ private fun EditorPage(
         OutlinedTextField(
             value = document.slug,
             onValueChange = { onDocumentChange(document.copy(slug = it)) },
-            label = { Text("文章路径") },
-            supportingText = {
-                Text(
-                    if (document.sha != null) "已有文章的路径不可更改；请新建文章使用新路径。"
-                    else "例如 mobile-writing，不含 .md",
-                )
-            },
+            label = { Text("路径") },
+            placeholder = { Text("mobile-writing") },
             readOnly = document.sha != null,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -549,7 +557,7 @@ private fun EditorPage(
             value = document.published,
             onValueChange = { onDocumentChange(document.copy(published = it)) },
             label = { Text("发布日期") },
-            supportingText = { Text("格式：YYYY-MM-DD") },
+            placeholder = { Text("YYYY-MM-DD") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -565,7 +573,7 @@ private fun EditorPage(
             value = document.tags,
             onValueChange = { onDocumentChange(document.copy(tags = it)) },
             label = { Text("标签") },
-            supportingText = { Text("多个标签用逗号分隔") },
+            placeholder = { Text("标签1, 标签2") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -583,15 +591,9 @@ private fun EditorPage(
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("保存为草稿", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "草稿不会显示在站点文章列表中",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text("草稿", style = MaterialTheme.typography.titleSmall)
                 Switch(
                     checked = document.draft,
                     onCheckedChange = { onDocumentChange(document.copy(draft = it)) },
@@ -599,14 +601,6 @@ private fun EditorPage(
             }
         }
         HorizontalDivider()
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("正文", style = MaterialTheme.typography.titleLarge)
-            Text(
-                if (sourceMode) "源码模式保留站点扩展语法。" else "选择文字或使用底部工具栏排版。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -617,7 +611,7 @@ private fun EditorPage(
                 OutlinedTextField(
                     value = rawMarkdown,
                     onValueChange = onMarkdownChange,
-                    placeholder = { Text("在这里输入 Markdown…") },
+                    placeholder = { Text("Markdown") },
                     textStyle = MaterialTheme.typography.bodyMedium,
                     minLines = 16,
                     modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -626,7 +620,7 @@ private fun EditorPage(
                 Box(Modifier.fillMaxWidth().padding(18.dp)) {
                     if (richState.annotatedString.text.isEmpty()) {
                         Text(
-                            "开始写正文…",
+                            "正文",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -638,11 +632,6 @@ private fun EditorPage(
                 }
             }
         }
-        Text(
-            "富文本支持标题、粗斜体、列表与链接。引用、代码块及站点自定义语法请在源码模式编辑。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(22.dp))
     }
 }

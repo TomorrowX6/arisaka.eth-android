@@ -78,6 +78,22 @@ class WriterApiClientTest {
     }
 
     @Test
+    fun deletePostSendsShaAsQueryWithoutBody() {
+        withServer { server ->
+            server.handle { request ->
+                assertEquals("DELETE", request.method)
+                assertEquals("/api/posts/hello?sha=blob-1", request.path)
+                assertEquals("Bearer ghu_test", request.authorization)
+                assertEquals("", request.body)
+                TestResponse(200, """{"slug":"hello","commitSha":"delete-commit"}""")
+            }
+            val client = WriterApiClient(server.url, tokenProvider = { "ghu_test" })
+
+            assertEquals("delete-commit", client.deletePost("hello", "blob-1"))
+        }
+    }
+
+    @Test
     fun conflictResponseRemainsDistinguishableFromOtherFailures() {
         withServer { server ->
             server.handle { TestResponse(409, """{"error":{"code":"conflict","message":"Article changed on GitHub"}}""") }

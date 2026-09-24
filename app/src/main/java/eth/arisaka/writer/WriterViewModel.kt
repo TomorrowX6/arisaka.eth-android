@@ -68,6 +68,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             is WriterAction.OpenPost -> openPost(action.slug)
             is WriterAction.UpdateDocument -> updateDocument(action.document)
             is WriterAction.Save -> savePost(action.document)
+            is WriterAction.DeletePost -> deletePost(action.slug, action.sha)
             WriterAction.RefreshPosts -> refreshAccountAndPosts()
         }
     }
@@ -98,7 +99,6 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                             System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L,
                         ).toString(),
                     ),
-                    message = "在 GitHub 输入授权码，然后返回应用",
                 )
                 val deadline = System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L
                 var intervalSeconds = authorization.intervalSeconds.coerceAtLeast(5)
@@ -111,7 +111,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                         is PollResult.SlowDown -> intervalSeconds = result.intervalSeconds.coerceAtLeast(intervalSeconds + 5)
                         is PollResult.Authorized -> {
                             tokenStore.save(result.tokens)
-                            state = state.copy(deviceAuth = null, message = "GitHub 已授权")
+                            state = state.copy(deviceAuth = null)
                             refreshAccountAndPosts()
                             handedOffToRefresh = true
                             return@launchAuth
@@ -152,7 +152,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         tokenStore.clear()
         loadedPost = null
         state = state.copy(account = null, deviceAuth = null, posts = emptyList(), busy = false,
-            message = "已退出 GitHub", error = null)
+            message = null, error = null)
     }
 
     private fun invalidateSession() {
@@ -177,7 +177,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(
             document = blankDocument(),
             documentRevision = state.documentRevision + 1,
-            message = "新文章",
+            message = null,
             error = null,
         )
     }
@@ -199,7 +199,6 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 state = state.copy(
                     document = parsed.toEditorDocument(),
                     documentRevision = state.documentRevision + 1,
-                    message = "已载入 ${parsed.slug}",
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -257,13 +256,42 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     document = state.document.copy(
                         sha = if (state.document.slug == document.slug) result.sha else null,
                     ),
-                    message = if (unchangedSinceSubmit) "已提交到 GitHub；网站仍需单独部署" else "已提交当前版本；新修改留在本地",
+                    message = if (unchangedSinceSubmit) "已保存" else "已保存；之后的修改尚未保存",
                 )
                 if (unchangedSinceSubmit) {
                     dirty = false
                     draftJob?.cancel()
                     draftStore.clear()
                 }
+                refreshPostList(session)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
+            } finally {
+                if (sessionGate.isCurrent(session)) state = state.copy(busy = false)
+            }
+        }
+    }
+
+    private fun deletePost(slug: String, sha: String) {
+        val session = sessionGate.capture()
+        launchAuth {
+            state = state.copy(busy = true, error = null, message = null)
+            try {
+                withAuthorizedApi(session) { client -> client.deletePost(slug, sha) }
+                if (state.document.slug == slug && state.document.sha != null) {
+                    // The open document no longer exists on GitHub; saving it would recreate the post.
+                    loadedPost = null
+                    dirty = false
+                    draftJob?.cancel()
+                    draftStore.clear()
+                    state = state.copy(document = blankDocument(), documentRevision = state.documentRevision + 1)
+                }
+                state = state.copy(
+                    posts = state.posts.filterNot { it.slug == slug },
+                    message = "已删除",
+                )
                 refreshPostList(session)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -382,7 +410,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 else -> "GitHub 拒绝访问，请检查应用授权及仓库访问权限"
             }
             404 -> "文章或服务端接口不存在"
-            409 -> "GitHub 上的文章已变化，请重新载入后再保存"
+            409 -> "GitHub 上的文章已变化，请刷新后重试"
             429 -> "请求过于频繁，请稍后重试"
             else -> "服务端请求失败（${error.status}${error.code?.let { "/$it" } ?: ""}）"
         }

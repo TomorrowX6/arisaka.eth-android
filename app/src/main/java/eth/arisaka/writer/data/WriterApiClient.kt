@@ -162,6 +162,14 @@ class WriterApiClient(
         )
     }
 
+    /** Returns the deletion commit SHA. The Worker refuses the delete if [sha] is stale. */
+    fun deletePost(slug: String, sha: String): String {
+        val safeSlug = PostCodec.validateSlug(slug)
+        require(sha.isNotBlank()) { "Article SHA is required" }
+        val path = "/api/posts/${encodeSegment(safeSlug)}?sha=${encodeSegment(sha)}"
+        return request("DELETE", path, authenticated = true).json().requiredString("commitSha")
+    }
+
     private fun parseTokens(body: JSONObject): AuthTokens {
         val now = clock()
         val type = body.requiredString("token_type")

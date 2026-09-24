@@ -46,5 +46,6 @@ sealed interface WriterAction {
     data class OpenPost(val slug: String) : WriterAction
     data class UpdateDocument(val document: EditorDocument) : WriterAction
     data class Save(val document: EditorDocument) : WriterAction
+    data class DeletePost(val slug: String, val sha: String) : WriterAction
     data object RefreshPosts : WriterAction
 }

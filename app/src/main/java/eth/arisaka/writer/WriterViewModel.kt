@@ -377,7 +377,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     private fun messageFor(error: Exception): String = when (error) {
         is ApiException -> when (error.status) {
             401 -> "GitHub 授权已失效，请重新登录"
-            403 -> "GitHub App 没有该仓库的写入权限"
+            403 -> when (error.code) {
+                "account_not_allowed" -> "请使用 @TomorrowX6 的 GitHub 账号登录"
+                else -> "GitHub 拒绝访问，请检查应用授权及仓库访问权限"
+            }
             404 -> "文章或服务端接口不存在"
             409 -> "GitHub 上的文章已变化，请重新载入后再保存"
             429 -> "请求过于频繁，请稍后重试"

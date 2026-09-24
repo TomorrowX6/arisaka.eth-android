@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,9 +37,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +67,7 @@ import com.mohamedrejeb.richeditor.model.HeadingStyle
 import com.mohamedrejeb.richeditor.model.RichTextState
 import com.mohamedrejeb.richeditor.model.rememberRichTextState
 import com.mohamedrejeb.richeditor.ui.material3.RichTextEditor
+import com.mohamedrejeb.richeditor.ui.material3.RichTextEditorDefaults
 
 /** A mobile-first screen. The caller owns authentication, persistence and network effects. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +75,7 @@ import com.mohamedrejeb.richeditor.ui.material3.RichTextEditor
 fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var sourceMode by rememberSaveable { mutableStateOf(false) }
+    var editorTab by rememberSaveable { mutableIntStateOf(BODY_TAB) }
     var rawMarkdown by remember { mutableStateOf("") }
     var richBaseline by remember { mutableStateOf("") }
     var richEdited by remember { mutableStateOf(false) }
@@ -85,6 +93,10 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
     LaunchedEffect(state.documentRevision) {
         // A revision denotes a genuine document switch. Ordinary state updates must not reset
         // the editor, selection or undo history while the user types.
+        if (loadedRevision != -1) {
+            // Skip the first run so a recreated screen keeps its saved tab.
+            editorTab = if (state.document.sha == null && state.document.slug.isBlank()) INFO_TAB else BODY_TAB
+        }
         loadedRevision = state.documentRevision
         rawMarkdown = state.document.markdown
         richState.setMarkdown(rawMarkdown)
@@ -131,70 +143,84 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
     }
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (showEditor) "写作" else "arisaka.eth",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    if (showEditor) {
-                        TextButton(onClick = { showEditor = false }) { Text("返回") }
-                    }
-                },
-                actions = {
-                    if (state.busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (showEditor) "写作" else "arisaka.eth",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    if (showEditor) {
-                        val openSha = state.document.sha
-                        if (openSha != null && pendingOpenRevision == null) {
-                            IconButton(
-                                onClick = {
-                                    pendingDelete = PostSummary(state.document.slug, state.document.title, sha = openSha)
-                                },
-                                enabled = !state.busy,
-                            ) { Icon(Icons.Outlined.Delete, contentDescription = "删除") }
+                    },
+                    navigationIcon = {
+                        if (showEditor) {
+                            TextButton(onClick = { showEditor = false }) { Text("返回") }
                         }
-                        TextButton(
-                            onClick = {
-                                if (sourceMode) {
-                                    richState.setMarkdown(rawMarkdown)
-                                    richBaseline = richState.toMarkdown()
-                                    richEdited = false
-                                } else if (richEdited) {
-                                    rawMarkdown = richState.toMarkdown()
-                                }
-                                sourceMode = !sourceMode
-                            },
-                            enabled = pendingOpenRevision == null,
-                        ) { Text(if (sourceMode) "富文本" else "源码") }
-                        Button(
-                            onClick = { onAction(WriterAction.Save(currentDocument())) },
-                            enabled = !state.busy && pendingOpenRevision == null && state.account != null,
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            modifier = Modifier.padding(end = 12.dp),
-                        ) { Text("保存") }
-                    } else if (state.account != null) {
-                        TextButton(
-                            onClick = { onAction(WriterAction.RefreshPosts) },
-                            enabled = !state.busy,
-                            modifier = Modifier.padding(end = 8.dp),
-                        ) { Text("刷新") }
+                    },
+                    actions = {
+                        if (state.busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        if (showEditor) {
+                            val openSha = state.document.sha
+                            if (openSha != null && pendingOpenRevision == null) {
+                                IconButton(
+                                    onClick = {
+                                        pendingDelete = PostSummary(state.document.slug, state.document.title, sha = openSha)
+                                    },
+                                    enabled = !state.busy,
+                                ) { Icon(Icons.Outlined.Delete, contentDescription = "删除") }
+                            }
+                            if (editorTab == BODY_TAB) {
+                                TextButton(
+                                    onClick = {
+                                        if (sourceMode) {
+                                            richState.setMarkdown(rawMarkdown)
+                                            richBaseline = richState.toMarkdown()
+                                            richEdited = false
+                                        } else if (richEdited) {
+                                            rawMarkdown = richState.toMarkdown()
+                                        }
+                                        sourceMode = !sourceMode
+                                    },
+                                    enabled = pendingOpenRevision == null,
+                                ) { Text(if (sourceMode) "富文本" else "源码") }
+                            }
+                            Button(
+                                onClick = {
+                                    if (state.document.slug.isBlank() || state.document.title.isBlank()) editorTab = INFO_TAB
+                                    onAction(WriterAction.Save(currentDocument()))
+                                },
+                                enabled = !state.busy && pendingOpenRevision == null && state.account != null,
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                modifier = Modifier.padding(end = 12.dp),
+                            ) { Text("保存") }
+                        } else if (state.account != null) {
+                            TextButton(
+                                onClick = { onAction(WriterAction.RefreshPosts) },
+                                enabled = !state.busy,
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) { Text("刷新") }
+                        }
+                    },
+                )
+                if (showEditor && pendingOpenRevision == null) {
+                    PrimaryTabRow(selectedTabIndex = editorTab) {
+                        Tab(selected = editorTab == BODY_TAB, onClick = { editorTab = BODY_TAB }, text = { Text("正文") })
+                        Tab(selected = editorTab == INFO_TAB, onClick = { editorTab = INFO_TAB }, text = { Text("信息") })
                     }
-                },
-            )
+                }
+            }
         },
         bottomBar = {
-            if (showEditor && pendingOpenRevision == null && !sourceMode) {
+            if (showEditor && pendingOpenRevision == null && editorTab == BODY_TAB && !sourceMode) {
                 FormatBar(
                     state = richState,
                     onChange = ::publishRichChange,
@@ -236,7 +262,11 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         Feedback(state)
                     }
                 }
-                showEditor -> EditorPage(
+                showEditor && editorTab == INFO_TAB -> InfoPage(
+                    state = state,
+                    onDocumentChange = changeDocument,
+                )
+                showEditor -> BodyPage(
                     state = state,
                     sourceMode = sourceMode,
                     rawMarkdown = rawMarkdown,
@@ -245,7 +275,6 @@ fun WriterScreen(state: WriterUiState, onAction: (WriterAction) -> Unit) {
                         rawMarkdown = markdown
                         onAction(WriterAction.UpdateDocument(state.document.copy(markdown = markdown)))
                     },
-                    onDocumentChange = changeDocument,
                 )
                 state.account == null -> ConnectionPage(
                     state = state,
@@ -523,12 +552,8 @@ private fun LibraryPage(
 }
 
 @Composable
-private fun EditorPage(
+private fun InfoPage(
     state: WriterUiState,
-    sourceMode: Boolean,
-    rawMarkdown: String,
-    richState: RichTextState,
-    onMarkdownChange: (String) -> Unit,
     onDocumentChange: (EditorDocument) -> Unit,
 ) {
     val document = state.document
@@ -600,39 +625,50 @@ private fun EditorPage(
                 )
             }
         }
-        HorizontalDivider()
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shape = RoundedCornerShape(24.dp),
-            tonalElevation = 2.dp,
-        ) {
-            if (sourceMode) {
-                OutlinedTextField(
-                    value = rawMarkdown,
-                    onValueChange = onMarkdownChange,
-                    placeholder = { Text("Markdown") },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    minLines = 16,
-                    modifier = Modifier.fillMaxWidth().padding(8.dp),
-                )
-            } else {
-                Box(Modifier.fillMaxWidth().padding(18.dp)) {
-                    if (richState.annotatedString.text.isEmpty()) {
-                        Text(
-                            "正文",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    RichTextEditor(
-                        state = richState,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
-                    )
-                }
-            }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BodyPage(
+    state: WriterUiState,
+    sourceMode: Boolean,
+    rawMarkdown: String,
+    richState: RichTextState,
+    onMarkdownChange: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (state.error != null || state.message != null) {
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) { Feedback(state) }
         }
-        Spacer(Modifier.height(22.dp))
+        val editorModifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp)
+        if (sourceMode) {
+            TextField(
+                value = rawMarkdown,
+                onValueChange = onMarkdownChange,
+                placeholder = { Text("Markdown") },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = editorModifier,
+            )
+        } else {
+            RichTextEditor(
+                state = richState,
+                placeholder = { Text("正文") },
+                textStyle = MaterialTheme.typography.bodyLarge,
+                colors = RichTextEditorDefaults.richTextEditorColors(
+                    containerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = editorModifier,
+            )
+        }
     }
 }
 
@@ -649,7 +685,7 @@ private fun FormatBar(
         shadowElevation = 8.dp,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -715,6 +751,9 @@ private fun Feedback(state: WriterUiState) {
         )
     }
 }
+
+private const val BODY_TAB = 0
+private const val INFO_TAB = 1
 
 private fun EditorDocument.hasEditableContent(): Boolean =
     slug.isNotBlank() || title.isNotBlank() || description.isNotBlank() ||

@@ -39,6 +39,8 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     private val draftStore = LocalDraftStore(application)
     private var pollJob: Job? = null
     private var draftJob: Job? = null
+    private val authJobs = mutableListOf<Job>()
+    private val sessionGate = SessionGate()
     private var loadedPost: EditablePost? = null
     private val refreshMutex = Mutex()
     private var dirty = false
@@ -78,11 +80,15 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startLogin() {
-        pollJob?.cancel()
-        pollJob = viewModelScope.launch {
-            state = state.copy(busy = true, error = null, message = null)
+        invalidateSession()
+        val session = sessionGate.capture()
+        pollJob = launchAuth {
+            state = state.copy(busy = true, deviceAuth = null, error = null, message = null)
+            var handedOffToRefresh = false
             try {
-                val authorization = withContext(Dispatchers.IO) { api().beginDeviceAuthorization() }
+                val authorization = sessionGate.call(session) {
+                    withContext(Dispatchers.IO) { api().beginDeviceAuthorization() }
+                }
                 state = state.copy(
                     busy = false,
                     deviceAuth = DeviceAuthorization(
@@ -98,8 +104,8 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 var intervalSeconds = authorization.intervalSeconds.coerceAtLeast(5)
                 while (System.currentTimeMillis() < deadline) {
                     delay(intervalSeconds * 1_000L)
-                    when (val result = withContext(Dispatchers.IO) {
-                        api().pollDeviceAuthorization(authorization.deviceCode)
+                    when (val result = sessionGate.call(session) {
+                        withContext(Dispatchers.IO) { api().pollDeviceAuthorization(authorization.deviceCode) }
                     }) {
                         is PollResult.Pending -> intervalSeconds = result.intervalSeconds.coerceAtLeast(5)
                         is PollResult.SlowDown -> intervalSeconds = result.intervalSeconds.coerceAtLeast(intervalSeconds + 5)
@@ -107,17 +113,20 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                             tokenStore.save(result.tokens)
                             state = state.copy(deviceAuth = null, message = "GitHub 已授权")
                             refreshAccountAndPosts()
-                            return@launch
+                            handedOffToRefresh = true
+                            return@launchAuth
                         }
                     }
                 }
-                state = state.copy(deviceAuth = null, error = "授权码已过期，请重新登录")
+                if (sessionGate.isCurrent(session)) {
+                    state = state.copy(deviceAuth = null, error = "授权码已过期，请重新登录")
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                state = state.copy(deviceAuth = null, error = messageFor(error))
+                if (sessionGate.isCurrent(session)) state = state.copy(deviceAuth = null, error = messageFor(error))
             } finally {
-                state = state.copy(busy = false)
+                if (sessionGate.isCurrent(session) && !handedOffToRefresh) state = state.copy(busy = false)
             }
         }
     }
@@ -139,9 +148,23 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun logout() {
-        pollJob?.cancel()
+        invalidateSession()
         tokenStore.clear()
-        state = state.copy(account = null, deviceAuth = null, posts = emptyList(), message = "已退出 GitHub", error = null)
+        loadedPost = null
+        state = state.copy(account = null, deviceAuth = null, posts = emptyList(), busy = false,
+            message = "已退出 GitHub", error = null)
+    }
+
+    private fun invalidateSession() {
+        sessionGate.invalidate()
+        authJobs.forEach { it.cancel() }
+        authJobs.clear()
+        pollJob = null
+    }
+
+    private fun launchAuth(block: suspend () -> Unit): Job {
+        authJobs.removeAll { it.isCompleted }
+        return viewModelScope.launch { block() }.also(authJobs::add)
     }
 
     private fun newPost() {
@@ -164,10 +187,11 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             state = state.copy(error = "当前文章有未提交的修改，请先保存")
             return
         }
-        viewModelScope.launch {
+        val session = sessionGate.capture()
+        launchAuth {
             state = state.copy(busy = true, error = null, message = null)
             try {
-                val document = withAuthorizedApi { client -> client.getPost(slug) }
+                val document = withAuthorizedApi(session) { client -> client.getPost(slug) }
                 val parsed = PostCodec.parse(document.slug, document.content, document.sha)
                 loadedPost = parsed
                 draftStore.clear()
@@ -177,10 +201,12 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     documentRevision = state.documentRevision + 1,
                     message = "已载入 ${parsed.slug}",
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                state = state.copy(error = messageFor(error))
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
             } finally {
-                state = state.copy(busy = false)
+                if (sessionGate.isCurrent(session)) state = state.copy(busy = false)
             }
         }
     }
@@ -196,14 +222,15 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun savePost(document: EditorDocument) {
-        viewModelScope.launch {
+        val session = sessionGate.capture()
+        launchAuth {
             state = state.copy(busy = true, error = null, message = null)
             try {
                 // A restored draft has no in-memory original. Reload its exact GitHub
                 // version before saving so unrelated frontmatter is retained.
                 val prior = if (document.sha == null) null else {
                     loadedPost?.takeIf { it.slug == document.slug && it.sha == document.sha }
-                        ?: withAuthorizedApi { client -> client.getPost(document.slug) }.let { remote ->
+                        ?: withAuthorizedApi(session) { client -> client.getPost(document.slug) }.let { remote ->
                             if (remote.sha != document.sha) throw ApiException(409, "conflict")
                             PostCodec.parse(remote.slug, remote.content, remote.sha)
                         }
@@ -223,7 +250,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     sha = document.sha,
                 )
                 val content = PostCodec.serialize(post)
-                val result = withAuthorizedApi { client -> client.savePost(post.slug, content, post.sha) }
+                val result = withAuthorizedApi(session) { client -> client.savePost(post.slug, content, post.sha) }
                 loadedPost = post.copy(sha = result.sha)
                 val unchangedSinceSubmit = state.document == document
                 state = state.copy(
@@ -237,50 +264,58 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     draftJob?.cancel()
                     draftStore.clear()
                 }
-                refreshPostList()
+                refreshPostList(session)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                state = state.copy(error = messageFor(error))
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
             } finally {
-                state = state.copy(busy = false)
+                if (sessionGate.isCurrent(session)) state = state.copy(busy = false)
             }
         }
     }
 
     private fun refreshAccountAndPosts() {
         if (tokenStore.load() == null) return
-        viewModelScope.launch {
+        val session = sessionGate.capture()
+        launchAuth {
             state = state.copy(busy = true, error = null)
             try {
-                val profile = withAuthorizedApi { client -> client.getMe() }
+                val profile = withAuthorizedApi(session) { client -> client.getMe() }
                 state = state.copy(account = profile.login)
-                refreshPostList()
+                refreshPostList(session)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                state = state.copy(error = messageFor(error))
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
             } finally {
-                state = state.copy(busy = false)
+                if (sessionGate.isCurrent(session)) state = state.copy(busy = false)
             }
         }
     }
 
-    private suspend fun refreshPostList() {
-        val posts = withAuthorizedApi { client -> client.getPosts() }
+    private suspend fun refreshPostList(session: Long) {
+        val posts = withAuthorizedApi(session) { client -> client.getPosts() }
         state = state.copy(posts = posts.map { PostSummary(it.slug, it.title, it.draft, it.sha) })
     }
 
-    private suspend fun <T> withAuthorizedApi(call: (WriterApiClient) -> T): T {
+    private suspend fun <T> withAuthorizedApi(session: Long, call: (WriterApiClient) -> T): T {
+        sessionGate.requireCurrent(session)
         var tokens = tokenStore.load() ?: throw ApiException(401, "missing_token")
-        if (tokens.isAccessExpired()) tokens = refreshTokens(tokens)
+        if (tokens.isAccessExpired()) tokens = refreshTokens(tokens, session)
         try {
-            return withContext(Dispatchers.IO) { call(api(tokens.accessToken)) }
+            return sessionGate.call(session) { withContext(Dispatchers.IO) { call(api(tokens.accessToken)) } }
         } catch (error: ApiException) {
+            sessionGate.requireCurrent(session)
             if (error.status != 401 || tokens.isRefreshExpired()) throw error
-            tokens = refreshTokens(tokens)
-            return withContext(Dispatchers.IO) { call(api(tokens.accessToken)) }
+            tokens = refreshTokens(tokens, session)
+            return sessionGate.call(session) { withContext(Dispatchers.IO) { call(api(tokens.accessToken)) } }
         }
     }
 
-    private suspend fun refreshTokens(old: AuthTokens): AuthTokens = refreshMutex.withLock {
-        val current = tokenStore.load() ?: old
+    private suspend fun refreshTokens(old: AuthTokens, session: Long): AuthTokens = refreshMutex.withLock {
+        sessionGate.requireCurrent(session)
+        val current = tokenStore.load() ?: throw ApiException(401, "missing_token")
         if (current.refreshToken != old.refreshToken && !current.isAccessExpired()) {
             return@withLock current
         }
@@ -289,7 +324,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             state = state.copy(account = null)
             throw ApiException(401, "expired_refresh_token")
         }
-        val renewed = withContext(Dispatchers.IO) { api().refresh(current.refreshToken) }
+        val renewed = sessionGate.call(session) { withContext(Dispatchers.IO) { api().refresh(current.refreshToken) } }
         tokenStore.save(renewed)
         renewed
     }

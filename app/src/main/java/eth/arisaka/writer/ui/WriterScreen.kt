@@ -419,7 +419,10 @@ private fun LibraryPage(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { onAction(WriterAction.Logout) }) { Text("退出") }
+                    TextButton(
+                        onClick = { onAction(WriterAction.Logout) },
+                        enabled = !state.busy,
+                    ) { Text("退出") }
                 }
                 Feedback(state)
                 if (state.document.hasEditableContent()) {

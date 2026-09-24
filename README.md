@@ -14,6 +14,6 @@ Open this repository in Android Studio, or run:
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-On Windows use `gradlew.bat` instead. Install `app/build/outputs/apk/debug/app-debug.apk`, open it, tap **使用 GitHub 登录**, and enter the device code on GitHub. Download the debug APK from [Releases](https://github.com/TomorrowX6/arisaka.eth-android/releases/latest).
+On Windows use `gradlew.bat` instead. Install `app/build/outputs/apk/debug/app-debug.apk`, open it, tap **使用 GitHub 登录**, and enter the device code on GitHub. Download the debug APK from [Releases](https://github.com/TomorrowX6/arisaka.eth-android/releases).
 
 Android SDK 36 and JDK 17 are required for local builds. No GitHub App secret or private key is packaged in the APK.

@@ -75,6 +75,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             is WriterAction.DeletePost -> deletePost(action.slug, action.sha)
             WriterAction.RefreshPosts -> refreshAccountAndPosts()
             WriterAction.DiscardChanges -> discardChanges()
+            WriterAction.ClearFeedback -> state = state.copy(error = null, message = null)
         }
     }
 

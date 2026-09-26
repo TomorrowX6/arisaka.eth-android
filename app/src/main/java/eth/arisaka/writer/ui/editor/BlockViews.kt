@@ -25,7 +25,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Report
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +53,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -77,15 +85,15 @@ import eth.arisaka.writer.ui.NO_LIGATURES
 
 private val bullets = listOf("•", "◦", "▪")
 
-/** Colours and emoji of the site's admonition types. */
-internal data class CalloutLook(val emoji: String, val label: String, val tint: Color)
+/** Colours and icons of the site's admonition types. */
+internal data class CalloutLook(val icon: ImageVector, val label: String, val tint: Color)
 
 internal val calloutLooks = mapOf(
-    "note" to CalloutLook("ℹ️", "注意", Color(0xFF3B82F6)),
-    "tip" to CalloutLook("💡", "提示", Color(0xFF10B981)),
-    "important" to CalloutLook("❗", "重要", Color(0xFF8B5CF6)),
-    "warning" to CalloutLook("⚠️", "警告", Color(0xFFF59E0B)),
-    "caution" to CalloutLook("🚫", "危险", Color(0xFFEF4444)),
+    "note" to CalloutLook(Icons.Outlined.Info, "注意", Color(0xFF3B82F6)),
+    "tip" to CalloutLook(Icons.Outlined.Lightbulb, "提示", Color(0xFF10B981)),
+    "important" to CalloutLook(Icons.Outlined.NewReleases, "重要", Color(0xFF8B5CF6)),
+    "warning" to CalloutLook(Icons.Outlined.WarningAmber, "警告", Color(0xFFF59E0B)),
+    "caution" to CalloutLook(Icons.Outlined.Report, "危险", Color(0xFFEF4444)),
 )
 
 @Composable
@@ -169,8 +177,7 @@ private fun TextBlockView(
                 },
             decorationBox = { inner ->
                 Box {
-                    val showPlaceholder = block.text.text.isEmpty() &&
-                        (focused || block.kind != TextKind.Paragraph)
+                    val showPlaceholder = block.text.text.isEmpty() && (focused || block.kind == TextKind.Heading)
                     if (showPlaceholder) Text(placeholder, style = style.copy(color = colors.outline))
                     inner()
                 }
@@ -208,10 +215,11 @@ private fun TextBlockView(
                 Spacer(Modifier.width(14.dp))
             }
             TextKind.Callout -> {
-                Text(
-                    look.emoji,
-                    fontSize = 18.sp,
-                    modifier = Modifier.clickable {
+                Icon(
+                    look.icon,
+                    contentDescription = "${look.label}，点按切换类型",
+                    tint = look.tint,
+                    modifier = Modifier.padding(top = 3.dp).size(20.dp).clickable {
                         // Tapping the icon cycles through the callout types the site supports.
                         val types = MarkdownBlocks.calloutTypes
                         val next = types[(types.indexOf(block.callout) + 1) % types.size]

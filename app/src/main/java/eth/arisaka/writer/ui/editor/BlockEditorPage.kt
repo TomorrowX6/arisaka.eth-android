@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import eth.arisaka.writer.data.markdown.ImageBlock
@@ -37,6 +40,9 @@ import eth.arisaka.writer.data.markdown.MarkdownBlocks
 import eth.arisaka.writer.data.markdown.TextBlock
 import eth.arisaka.writer.ui.EditorDocument
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private sealed interface PickTarget {
@@ -128,6 +134,37 @@ fun BlockEditorPage(
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == item }) listState.scrollToItem(item)
     }
 
+    LaunchedEffect(state.imagePickRequest) {
+        val id = state.imagePickRequest ?: return@LaunchedEffect
+        state.imagePickRequest = null
+        pick(PickTarget.Block(id))
+    }
+
+    // The strip or toolbar takes room from the page; keep the block being edited above it.
+    val density = LocalDensity.current
+    // The keyboard slides in after focus moves, shrinking the page for a few frames, so this follows the
+    // viewport height instead of acting once on focus.
+    LaunchedEffect(listState, state) {
+        snapshotFlow { state.focusedId to listState.layoutInfo.viewportEndOffset }
+            .distinctUntilChanged()
+            .collectLatest { (id, _) ->
+                if (id == null) return@collectLatest
+                delay(60)
+                val info = listState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.key == id }
+                if (item == null) {
+                    val index = state.blocks.indexOfFirst { it.id == id }
+                    if (index >= 0) listState.animateScrollToItem(index + 1)
+                    return@collectLatest
+                }
+                val margin = with(density) { 48.dp.roundToPx() }
+                val overflow = item.offset + item.size + margin - info.viewportEndOffset
+                // A block taller than the page keeps its top in view rather than jumping to its end.
+                val room = item.offset - info.viewportStartOffset
+                if (overflow > 0) listState.animateScrollBy(minOf(overflow, room).toFloat().coerceAtLeast(0f))
+            }
+    }
+
     val numbers = remember(state.blocks) { MarkdownBlocks.numbering(state.blocks) }
 
     Column(modifier.fillMaxSize()) {
@@ -163,21 +200,24 @@ fun BlockEditorPage(
         }
         val slash = state.slash
         when {
-            slash != null -> BlockTypeMenu(
-                title = if (slash.query.isEmpty()) "选择块" else "“${slash.query}”",
+            slash != null -> BlockTypeStrip(
+                title = "块菜单",
                 types = BlockType.matching(slash.query),
+                highlightFirst = slash.query.isNotEmpty(),
                 onChoose = { type -> afterChoosing(type, state.chooseFromSlash(type)) },
                 onDismiss = state::dismissSlash,
             )
-            panel == ToolbarPanel.Insert -> BlockTypeMenu(
+            panel == ToolbarPanel.Insert -> BlockTypeStrip(
                 title = "插入块",
                 types = BlockType.entries,
+                highlightFirst = false,
                 onChoose = { type -> afterChoosing(type, state.insert(type)) },
                 onDismiss = { panel = null },
             )
-            panel == ToolbarPanel.TurnInto -> BlockTypeMenu(
+            panel == ToolbarPanel.TurnInto -> BlockTypeStrip(
                 title = "转换为",
                 types = BlockType.entries.filter { it != BlockType.Image },
+                highlightFirst = false,
                 onChoose = { type -> afterChoosing(type, state.convertFocused(type)) },
                 onDismiss = { panel = null },
             )

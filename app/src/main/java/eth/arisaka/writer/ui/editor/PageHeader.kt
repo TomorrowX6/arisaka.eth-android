@@ -1,5 +1,6 @@
 package eth.arisaka.writer.ui.editor
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
@@ -38,7 +41,6 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -46,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import eth.arisaka.writer.ui.EditorDocument
@@ -106,8 +110,35 @@ fun PageHeader(
                     }
                 },
             )
-            Spacer(Modifier.height(12.dp))
-            Properties(document, isNew, onChange)
+            Spacer(Modifier.height(8.dp))
+            // Properties fold into one line so the text is close to the top; new posts start unfolded.
+            var expanded by rememberSaveable(isNew) { mutableStateOf(isNew) }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { expanded = !expanded }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "收起属性" else "展开属性",
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.outline,
+                )
+                Spacer(Modifier.width(8.dp))
+                val summary = listOf(
+                    document.published,
+                    document.tags.split(',', '，').map(String::trim).filter(String::isNotEmpty).joinToString(" "),
+                    document.category,
+                    if (document.draft) "草稿" else "公开",
+                ).filter(String::isNotBlank).joinToString(" · ")
+                Text(
+                    if (expanded) "属性" else summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            AnimatedVisibility(visible = expanded) { Properties(document, isNew, onChange) }
             HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 8.dp), color = colors.outlineVariant)
         }
     }
@@ -236,14 +267,19 @@ private fun Properties(document: EditorDocument, isNew: Boolean, onChange: (Edit
             }
         }
         Property(Icons.Outlined.Visibility, "状态") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(
-                    checked = !document.draft,
-                    onCheckedChange = { onChange(document.copy(draft = !it)) },
-                    modifier = Modifier.height(32.dp),
+            // A Notion-style select pill; tapping it switches between the two states.
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (document.draft) colors.surfaceContainerHighest else colors.primaryContainer,
+                modifier = Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(6.dp))
+                    .clickable { onChange(document.copy(draft = !document.draft)) },
+            ) {
+                Text(
+                    if (document.draft) "草稿" else "公开",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (document.draft) colors.onSurfaceVariant else colors.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
-                Spacer(Modifier.width(10.dp))
-                Text(if (document.draft) "草稿（网站不显示）" else "公开", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

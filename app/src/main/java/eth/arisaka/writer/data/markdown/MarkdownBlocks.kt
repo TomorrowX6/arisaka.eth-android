@@ -238,8 +238,10 @@ object MarkdownBlocks {
         return firsts
     }
 
+    // Blocks the author left empty are not written: an empty quote or callout would come back as a
+    // stray `>` Markdown block, and an empty heading or list item renders as nothing useful.
     private fun isEmpty(block: Block): Boolean = when (block) {
-        is TextBlock -> block.kind == TextKind.Paragraph && block.text.text.isBlank()
+        is TextBlock -> block.text.text.isBlank()
         is ImageBlock -> block.url.isBlank()
         is MarkdownBlock -> block.markdown.isBlank()
         else -> false

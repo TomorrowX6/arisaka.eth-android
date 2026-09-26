@@ -49,4 +49,6 @@ sealed interface WriterAction {
     data object RefreshPosts : WriterAction
     /** Drops unsaved changes: back to the loaded post, or to a blank one. */
     data object DiscardChanges : WriterAction
+    /** Hides the current error or message. */
+    data object ClearFeedback : WriterAction
 }

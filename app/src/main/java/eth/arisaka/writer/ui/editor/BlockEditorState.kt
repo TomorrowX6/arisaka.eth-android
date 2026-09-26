@@ -47,6 +47,9 @@ class BlockEditorState(markdown: String) {
     var slash: SlashQuery? by mutableStateOf(null)
         private set
 
+    /** An image block waiting for the page to open the photo picker for it. */
+    var imagePickRequest: Long? by mutableStateOf(null)
+
     val uploads = mutableStateMapOf<Long, ImageUpload>()
 
     private val fields = mutableStateMapOf<Long, TextFieldValue>()
@@ -105,6 +108,16 @@ class BlockEditorState(markdown: String) {
         val selection = TextRange(value.selection.start.coerceAtLeast(1), value.selection.end.coerceAtLeast(1))
         value = value.copy(selection = selection)
         val caret = (selection.end - 1).coerceIn(0, text.length)
+        val active = slash
+        if (active != null && active.blockId == block.id && text.count { it == '\n' } > block.text.text.count { it == '\n' }) {
+            // Enter while the / menu is open picks its first match, as in Notion.
+            val first = BlockType.matching(active.query).firstOrNull()
+            if (first != null) {
+                val id = chooseFromSlash(first)
+                if (first == BlockType.Image) imagePickRequest = id
+                return
+            }
+        }
         val result = BlockOps.textChanged(blocks, block.id, text, caret)
         if (result.caret != null) {
             slash = null

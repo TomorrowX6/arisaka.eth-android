@@ -159,6 +159,20 @@ class MarkdownBlocksTest {
     }
 
     @Test
+    fun emptyTextBlocksOfAnyKindAreLeftOut() {
+        val blocks = listOf(
+            TextBlock(1, TextKind.Paragraph, StyledText("正文")),
+            TextBlock(2, TextKind.Quote),
+            TextBlock(3, TextKind.Callout),
+            TextBlock(4, TextKind.Heading, level = 3),
+            TextBlock(5, TextKind.Bullet),
+            TextBlock(6, TextKind.Todo),
+            TextBlock(7, TextKind.Paragraph, StyledText("结尾")),
+        )
+        assertEquals("正文\n\n结尾", MarkdownBlocks.serialize(MarkdownDocument(blocks, trailing = "")))
+    }
+
+    @Test
     fun bulletAndNumberedListsAreSeparatedByABlankLine() {
         val blocks = listOf(
             TextBlock(1, TextKind.Bullet, StyledText("a")),

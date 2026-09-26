@@ -1,8 +1,10 @@
 package eth.arisaka.writer.ui.editor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,16 +12,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.outlined.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Functions
+import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -39,6 +50,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import eth.arisaka.writer.data.markdown.MarkType
@@ -48,82 +60,79 @@ import eth.arisaka.writer.data.markdown.isListItem
 /** Which block list the toolbar is showing above the keyboard. */
 enum class ToolbarPanel { Insert, TurnInto }
 
-private val typeGlyphs = mapOf(
-    BlockType.Text to "Aa",
-    BlockType.Heading1 to "H1",
-    BlockType.Heading2 to "H2",
-    BlockType.Heading3 to "H3",
-    BlockType.Bullet to "•",
-    BlockType.Numbered to "1.",
-    BlockType.Todo to "☑",
-    BlockType.Quote to "❝",
-    BlockType.Callout to "💡",
-    BlockType.Code to "</>",
-    BlockType.Divider to "—",
-    BlockType.Image to "🖼",
-    BlockType.Math to "∑",
-    BlockType.Markdown to "M↓",
+// Monochrome outlined icons like the rest of the toolbar; emoji would bring their own colours and style.
+private val typeIcons: Map<BlockType, ImageVector> = mapOf(
+    BlockType.Text to Icons.Outlined.TextFields,
+    BlockType.Bullet to Icons.AutoMirrored.Outlined.FormatListBulleted,
+    BlockType.Numbered to Icons.Outlined.FormatListNumbered,
+    BlockType.Todo to Icons.Outlined.CheckBox,
+    BlockType.Quote to Icons.Outlined.FormatQuote,
+    BlockType.Callout to Icons.Outlined.Lightbulb,
+    BlockType.Code to Icons.Outlined.Code,
+    BlockType.Divider to Icons.Outlined.HorizontalRule,
+    BlockType.Image to Icons.Outlined.Image,
+    BlockType.Math to Icons.Outlined.Functions,
+    BlockType.Markdown to Icons.Outlined.DataObject,
 )
 
-private val typeHints = mapOf(
-    BlockType.Text to "普通段落",
-    BlockType.Heading1 to "大标题",
-    BlockType.Heading2 to "中标题",
-    BlockType.Heading3 to "小标题",
-    BlockType.Bullet to "项目符号列表",
-    BlockType.Numbered to "编号列表",
-    BlockType.Todo to "可勾选的任务",
-    BlockType.Quote to "引用一段文字",
-    BlockType.Callout to "注意、提示、警告…",
-    BlockType.Code to "带语言的代码块",
-    BlockType.Divider to "分隔内容",
-    BlockType.Image to "从相册上传，自动压缩",
-    BlockType.Math to "TeX 公式",
-    BlockType.Markdown to "表格、HTML 等原始 Markdown",
-)
+private val headingLabels = mapOf(BlockType.Heading1 to "H1", BlockType.Heading2 to "H2", BlockType.Heading3 to "H3")
 
+/**
+ * Block types in one row above the keyboard, so the page stays visible while choosing. With [highlightFirst]
+ * the first card is marked: that is the one Enter picks from the `/` menu.
+ */
 @Composable
-fun BlockTypeMenu(
+fun BlockTypeStrip(
     title: String,
     types: List<BlockType>,
+    highlightFirst: Boolean,
     onChoose: (BlockType) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.surfaceContainerLow, tonalElevation = 3.dp, shadowElevation = 6.dp) {
+    Surface(color = colors.surfaceContainerLow, tonalElevation = 3.dp) {
         Column {
+            HorizontalDivider(color = colors.outlineVariant)
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.KeyboardHide, contentDescription = "关闭") }
-            }
-            if (types.isEmpty()) {
-                Text("没有匹配的块", modifier = Modifier.padding(16.dp), color = colors.outline)
-            }
-            LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                items(types) { type ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onChoose(type) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭$title") }
+                if (types.isEmpty()) {
+                    Text("没有匹配的块", style = MaterialTheme.typography.bodyMedium, color = colors.outline)
+                }
+                types.forEachIndexed { index, type ->
+                    val marked = highlightFirst && index == 0
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onChoose(type) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .widthIn(min = 52.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = colors.surface,
-                            modifier = Modifier.size(40.dp),
+                            color = if (marked) colors.primaryContainer else colors.surface,
+                            border = if (marked) BorderStroke(1.dp, colors.primary) else null,
+                            modifier = Modifier.size(38.dp),
                         ) {
-                            Text(
-                                typeGlyphs[type].orEmpty(),
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(top = 9.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                val icon = typeIcons[type]
+                                if (icon != null) {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = colors.onSurface)
+                                } else {
+                                    Text(headingLabels[type].orEmpty(), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                                }
+                            }
                         }
-                        Column(Modifier.padding(start = 14.dp)) {
-                            Text(type.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(typeHints[type].orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        }
+                        Text(
+                            type.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
                     }
                 }
             }

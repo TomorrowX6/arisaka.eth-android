@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -108,16 +109,26 @@ fun WriterScreen(
         else -> LibraryScreen(
             state = state,
             onAction = onAction,
-            onContinue = { showEditor = true },
-            onOpen = { slug ->
-                pendingOpenRevision = state.documentRevision
-                onAction(WriterAction.OpenPost(slug))
+            onContinue = {
+                pendingOpenRevision = null
+                onAction(WriterAction.ClearFeedback)
                 showEditor = true
             },
+            // With unsaved changes the ViewModel refuses to switch documents and explains why; the list stays,
+            // instead of an editor that would wait for a document that never comes.
+            onOpen = { slug ->
+                if (!state.dirty) {
+                    pendingOpenRevision = state.documentRevision
+                    showEditor = true
+                }
+                onAction(WriterAction.OpenPost(slug))
+            },
             onNew = {
-                pendingOpenRevision = state.documentRevision
+                if (!state.dirty) {
+                    pendingOpenRevision = state.documentRevision
+                    showEditor = true
+                }
                 onAction(WriterAction.NewPost)
-                showEditor = true
             },
             onDelete = { pendingDelete = it },
         )
@@ -525,7 +536,7 @@ private fun ConnectionScreen(state: WriterUiState, onAction: (WriterAction) -> U
             Box(
                 Modifier.size(56.dp).background(colors.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { Text("✍️", fontSize = 26.sp) }
+            ) { Icon(Icons.Outlined.EditNote, contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(30.dp)) }
             Spacer(Modifier.height(20.dp))
             Text("Arisaka Writer", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))

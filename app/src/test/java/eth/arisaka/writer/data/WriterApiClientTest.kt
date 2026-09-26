@@ -5,7 +5,6 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -16,29 +15,68 @@ import org.junit.Test
 
 class WriterApiClientTest {
     @Test
-    fun pollDistinguishesPendingSlowDownAndAuthorization() {
-        val requests = AtomicInteger()
+    fun authorizationUrlMustPointAtGitHub() {
         withServer { server ->
             server.handle { request ->
                 assertEquals("POST", request.method)
-                assertEquals("/api/auth/poll", request.path)
-                assertEquals("device-1", JSONObject(request.body).getString("device_code"))
-                when (requests.incrementAndGet()) {
-                    1 -> TestResponse(202, """{"error":"authorization_pending","interval":7}""")
-                    2 -> TestResponse(429, """{"error":"slow_down","interval":12}""")
-                    else -> TestResponse(200, """{"access_token":"ghu_value","expires_in":3600,"refresh_token":"ghr_value","refresh_token_expires_in":86400,"token_type":"bearer"}""")
-                }
+                assertEquals("/api/auth/authorize", request.path)
+                val payload = JSONObject(request.body)
+                assertEquals("state-1", payload.getString("state"))
+                assertEquals("challenge-1", payload.getString("code_challenge"))
+                TestResponse(200, """{"authorize_url":"https://github.com/login/oauth/authorize?client_id=Iv1.test&state=state-1"}""")
+            }
+            val client = WriterApiClient(server.url)
+
+            assertEquals(
+                "https://github.com/login/oauth/authorize?client_id=Iv1.test&state=state-1",
+                client.authorizationUrl("state-1", "challenge-1"),
+            )
+        }
+        withServer { server ->
+            server.handle { TestResponse(200, """{"authorize_url":"https://github.com.evil.example/login/oauth/authorize?x=1"}""") }
+            try {
+                WriterApiClient(server.url).authorizationUrl("state-1", "challenge-1")
+                fail("Accepted a non-GitHub authorize URL")
+            } catch (error: ApiException) {
+                assertEquals("invalid_authorize_url", error.code)
+            }
+        }
+    }
+
+    @Test
+    fun exchangeSendsCodeAndVerifierAndParsesExpiringTokens() {
+        withServer { server ->
+            server.handle { request ->
+                assertEquals("POST", request.method)
+                assertEquals("/api/auth/exchange", request.path)
+                assertEquals(null, request.authorization)
+                val payload = JSONObject(request.body)
+                assertEquals("code-1", payload.getString("code"))
+                assertEquals("verifier-1", payload.getString("code_verifier"))
+                TestResponse(200, """{"access_token":"ghu_value","expires_in":3600,"refresh_token":"ghr_value","refresh_token_expires_in":86400,"token_type":"bearer"}""")
             }
             val client = WriterApiClient(server.url, clock = { 1_000_000L })
 
-            assertEquals(PollResult.Pending(7), client.pollDeviceAuthorization("device-1"))
-            assertEquals(PollResult.SlowDown(12), client.pollDeviceAuthorization("device-1"))
-            val authorized = client.pollDeviceAuthorization("device-1") as PollResult.Authorized
-            assertEquals("ghu_value", authorized.tokens.accessToken)
-            assertEquals("ghr_value", authorized.tokens.refreshToken)
-            assertEquals(4_600_000L, authorized.tokens.accessExpiresAtEpochMillis)
-            assertEquals(87_400_000L, authorized.tokens.refreshExpiresAtEpochMillis)
-            assertFalse(authorized.tokens.isAccessExpired(1_000_000L))
+            val tokens = client.exchangeAuthorizationCode("code-1", "verifier-1")
+            assertEquals("ghu_value", tokens.accessToken)
+            assertEquals("ghr_value", tokens.refreshToken)
+            assertEquals(4_600_000L, tokens.accessExpiresAtEpochMillis)
+            assertEquals(87_400_000L, tokens.refreshExpiresAtEpochMillis)
+            assertFalse(tokens.isAccessExpired(1_000_000L))
+        }
+    }
+
+    @Test
+    fun expiredAuthorizationCodeKeepsGitHubErrorCode() {
+        withServer { server ->
+            server.handle { TestResponse(400, """{"error":{"code":"bad_verification_code","message":"The code passed is incorrect or expired."}}""") }
+            try {
+                WriterApiClient(server.url).exchangeAuthorizationCode("code-1", "verifier-1")
+                fail("Expected the exchange to fail")
+            } catch (error: ApiException) {
+                assertEquals(400, error.status)
+                assertEquals("bad_verification_code", error.code)
+            }
         }
     }
 
@@ -74,6 +112,25 @@ class WriterApiClientTest {
             val saved = client.savePost("hello", "---\ntitle: 你好\n---\n正文", "old")
             assertEquals("new", saved.sha)
             assertEquals("commit-123", saved.commitSha)
+        }
+    }
+
+    @Test
+    fun uploadImageSendsRawBytesWithTheirType() {
+        withServer { server ->
+            server.handle { request ->
+                assertEquals("POST", request.method)
+                assertEquals("/api/images", request.path)
+                assertEquals("Bearer ghu_test", request.authorization)
+                assertEquals("image/webp", request.contentType)
+                assertEquals("RIFFxxxxWEBP", request.body)
+                TestResponse(201, """{"url":"https://writer.000.moe/media/posts/abc.webp","key":"posts/abc.webp","size":12}""")
+            }
+            val client = WriterApiClient(server.url, tokenProvider = { "ghu_test" })
+
+            val uploaded = client.uploadImage("RIFFxxxxWEBP".toByteArray(), "image/webp")
+            assertEquals("https://writer.000.moe/media/posts/abc.webp", uploaded.url)
+            assertEquals(12L, uploaded.size)
         }
     }
 
@@ -129,7 +186,13 @@ class WriterApiClientTest {
         TestServer().use(block)
     }
 
-    private data class TestRequest(val method: String, val path: String, val authorization: String?, val body: String)
+    private data class TestRequest(
+        val method: String,
+        val path: String,
+        val authorization: String?,
+        val body: String,
+        val contentType: String? = null,
+    )
     private data class TestResponse(val status: Int, val body: String)
 
     private class TestServer : AutoCloseable {
@@ -172,6 +235,7 @@ class WriterApiClientTest {
                 path = first[1],
                 authorization = headers["authorization"],
                 body = input.readNBytes(contentLength).toString(StandardCharsets.UTF_8),
+                contentType = headers["content-type"],
             )
             val response = handler(request)
             val body = response.body.toByteArray(StandardCharsets.UTF_8)

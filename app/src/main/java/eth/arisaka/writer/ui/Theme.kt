@@ -7,6 +7,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import eth.arisaka.writer.R
 import androidx.compose.ui.unit.dp
 
 private val WriterLightColors = lightColorScheme(
@@ -46,6 +49,12 @@ private val WriterDarkColors = darkColorScheme(
     onSurfaceVariant = Color(0xFFC1C6D3),
     outline = Color(0xFF8B919F),
 )
+
+/** Bundled because some Android skins map the system monospace font to a proportional one. */
+val CodeFont = FontFamily(Font(R.font.jetbrains_mono))
+
+/** An editor shows code as written: `=>` must not turn into an arrow glyph. */
+const val NO_LIGATURES = "calt 0, liga 0"
 
 @Composable
 fun WriterTheme(content: @Composable () -> Unit) {

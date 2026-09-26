@@ -1,7 +1,6 @@
 package eth.arisaka.writer
 
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,20 +8,21 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import eth.arisaka.writer.data.ApiException
+import eth.arisaka.writer.data.AuthRedirect
 import eth.arisaka.writer.data.AuthTokens
 import eth.arisaka.writer.data.EditablePost
+import eth.arisaka.writer.data.ImageCompressor
 import eth.arisaka.writer.data.LocalDraftStore
-import eth.arisaka.writer.data.PollResult
+import eth.arisaka.writer.data.OAuthRedirect
+import eth.arisaka.writer.data.PendingAuthorizationStore
 import eth.arisaka.writer.data.PostCodec
 import eth.arisaka.writer.data.TokenStore
 import eth.arisaka.writer.data.WriterApiClient
-import eth.arisaka.writer.ui.DeviceAuthorization
 import eth.arisaka.writer.ui.EditorDocument
 import eth.arisaka.writer.ui.PostSummary
 import eth.arisaka.writer.ui.WriterAction
 import eth.arisaka.writer.ui.WriterUiState
 import java.time.LocalDate
-import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,13 +37,18 @@ import org.json.JSONObject
 class WriterViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenStore = TokenStore(application)
     private val draftStore = LocalDraftStore(application)
-    private var pollJob: Job? = null
+    private val pendingAuthStore = PendingAuthorizationStore(application)
+    private val imageCompressor = ImageCompressor(application)
     private var draftJob: Job? = null
     private val authJobs = mutableListOf<Job>()
     private val sessionGate = SessionGate()
     private var loadedPost: EditablePost? = null
     private val refreshMutex = Mutex()
     private var dirty = false
+        set(value) {
+            field = value
+            if (state.dirty != value) state = state.copy(dirty = value)
+        }
 
     var state by mutableStateOf(
         WriterUiState(
@@ -62,7 +67,6 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
     fun dispatch(action: WriterAction) {
         when (action) {
             WriterAction.StartLogin -> startLogin()
-            WriterAction.OpenVerification -> openVerification()
             WriterAction.Logout -> logout()
             WriterAction.NewPost -> newPost()
             is WriterAction.OpenPost -> openPost(action.slug)
@@ -70,6 +74,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             is WriterAction.Save -> savePost(action.document)
             is WriterAction.DeletePost -> deletePost(action.slug, action.sha)
             WriterAction.RefreshPosts -> refreshAccountAndPosts()
+            WriterAction.DiscardChanges -> discardChanges()
         }
     }
 
@@ -80,78 +85,77 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         draftStore.save(state.document.toJson().toString())
     }
 
-    private fun startLogin() {
+    /** Called by the activity after it tried to open [WriterUiState.authorizeUrl]. */
+    fun onAuthorizationLaunched(opened: Boolean) {
+        state = state.copy(authorizeUrl = null, error = if (opened) state.error else "无法打开浏览器")
+    }
+
+    /** Finishes a browser sign-in from GitHub's redirect. URIs that are not a sign-in callback are ignored. */
+    fun completeLogin(redirectUri: String) {
+        val redirect = OAuthRedirect.parse(redirectUri) ?: return
+        val pending = pendingAuthStore.load()
+        pendingAuthStore.clear()
+        if (pending == null || pending.isExpired(System.currentTimeMillis()) || !pending.matches(redirect.state)) {
+            state = state.copy(error = "登录已过期，请重新登录")
+            return
+        }
+        if (redirect is AuthRedirect.Denied) {
+            state = state.copy(error = if (redirect.error == "access_denied") "已取消 GitHub 授权" else "GitHub 授权失败（${redirect.error}）")
+            return
+        }
+        val code = (redirect as AuthRedirect.Code).code
         invalidateSession()
         val session = sessionGate.capture()
-        pollJob = launchAuth {
-            state = state.copy(busy = true, deviceAuth = null, error = null, message = null)
+        launchAuth {
+            state = state.copy(busy = true, error = null, message = null)
             var handedOffToRefresh = false
             try {
-                val authorization = sessionGate.call(session) {
-                    withContext(Dispatchers.IO) { api().beginDeviceAuthorization() }
+                val tokens = sessionGate.call(session) {
+                    withContext(Dispatchers.IO) { api().exchangeAuthorizationCode(code, pending.codeVerifier) }
                 }
-                state = state.copy(
-                    busy = false,
-                    deviceAuth = DeviceAuthorization(
-                        userCode = authorization.userCode,
-                        verificationUri = authorization.verificationUri,
-                        expiresAt = Instant.ofEpochMilli(
-                            System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L,
-                        ).toString(),
-                    ),
-                )
-                val deadline = System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L
-                var intervalSeconds = authorization.intervalSeconds.coerceAtLeast(5)
-                while (System.currentTimeMillis() < deadline) {
-                    delay(intervalSeconds * 1_000L)
-                    when (val result = sessionGate.call(session) {
-                        withContext(Dispatchers.IO) { api().pollDeviceAuthorization(authorization.deviceCode) }
-                    }) {
-                        is PollResult.Pending -> intervalSeconds = result.intervalSeconds.coerceAtLeast(5)
-                        is PollResult.SlowDown -> intervalSeconds = result.intervalSeconds.coerceAtLeast(intervalSeconds + 5)
-                        is PollResult.Authorized -> {
-                            tokenStore.save(result.tokens)
-                            state = state.copy(deviceAuth = null)
-                            refreshAccountAndPosts()
-                            handedOffToRefresh = true
-                            return@launchAuth
-                        }
-                    }
-                }
-                if (sessionGate.isCurrent(session)) {
-                    state = state.copy(deviceAuth = null, error = "授权码已过期，请重新登录")
-                }
+                tokenStore.save(tokens)
+                refreshAccountAndPosts()
+                handedOffToRefresh = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (sessionGate.isCurrent(session)) state = state.copy(deviceAuth = null, error = messageFor(error))
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
             } finally {
                 if (sessionGate.isCurrent(session) && !handedOffToRefresh) state = state.copy(busy = false)
             }
         }
     }
 
-    private fun openVerification() {
-        val address = state.deviceAuth?.verificationUri ?: return
-        if (!address.startsWith("https://github.com/")) {
-            state = state.copy(error = "授权地址不是 GitHub")
-            return
-        }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            getApplication<Application>().startActivity(intent)
-        } catch (_: Exception) {
-            state = state.copy(error = "无法打开浏览器，请手动访问 github.com/login/device")
+    private fun startLogin() {
+        invalidateSession()
+        val session = sessionGate.capture()
+        launchAuth {
+            state = state.copy(busy = true, authorizeUrl = null, error = null, message = null)
+            try {
+                val pending = OAuthRedirect.newPending()
+                val url = sessionGate.call(session) {
+                    withContext(Dispatchers.IO) { api().authorizationUrl(pending.state, pending.codeChallenge) }
+                }
+                // Saved before the browser opens: Android may stop the app while GitHub is in front.
+                withContext(Dispatchers.IO) { pendingAuthStore.save(pending) }
+                sessionGate.requireCurrent(session)
+                state = state.copy(authorizeUrl = url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (sessionGate.isCurrent(session)) state = state.copy(error = messageFor(error))
+            } finally {
+                if (sessionGate.isCurrent(session)) state = state.copy(busy = false)
+            }
         }
     }
 
     private fun logout() {
         invalidateSession()
         tokenStore.clear()
+        pendingAuthStore.clear()
         loadedPost = null
-        state = state.copy(account = null, deviceAuth = null, posts = emptyList(), busy = false,
+        state = state.copy(account = null, authorizeUrl = null, posts = emptyList(), busy = false,
             message = null, error = null)
     }
 
@@ -159,7 +163,6 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         sessionGate.invalidate()
         authJobs.forEach { it.cancel() }
         authJobs.clear()
-        pollJob = null
     }
 
     private fun launchAuth(block: suspend () -> Unit): Job {
@@ -167,9 +170,28 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         return viewModelScope.launch { block() }.also(authJobs::add)
     }
 
+    /** Compresses the picked image and stores it in R2. Returns the public URL to put in the post. */
+    suspend fun uploadImage(uri: Uri): String {
+        val session = sessionGate.capture()
+        val image = withContext(Dispatchers.IO) { imageCompressor.compress(uri) }
+        return withAuthorizedApi(session) { client -> client.uploadImage(image.bytes, image.contentType) }.url
+    }
+
+    private fun discardChanges() {
+        draftJob?.cancel()
+        draftStore.clear()
+        dirty = false
+        state = state.copy(
+            document = loadedPost?.toEditorDocument() ?: blankDocument(),
+            documentRevision = state.documentRevision + 1,
+            message = null,
+            error = null,
+        )
+    }
+
     private fun newPost() {
         if (dirty) {
-            state = state.copy(error = "当前文章有未提交的修改，请先保存")
+            state = state.copy(error = "当前文章有未保存的修改，请先保存或放弃修改")
             return
         }
         loadedPost = null
@@ -184,7 +206,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun openPost(slug: String) {
         if (dirty) {
-            state = state.copy(error = "当前文章有未提交的修改，请先保存")
+            state = state.copy(error = "当前文章有未保存的修改，请先保存或放弃修改")
             return
         }
         val session = sessionGate.capture()
@@ -246,6 +268,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     category = document.category.trim(),
                     draft = document.draft,
                     body = document.markdown,
+                    extraFrontmatter = (prior?.extraFrontmatter ?: emptyMap()).let { extras ->
+                        val cover = document.image.trim()
+                        if (cover.isEmpty()) extras - "image" else extras + ("image" to cover)
+                    },
                     sha = document.sha,
                 )
                 val content = PostCodec.serialize(post)
@@ -324,7 +350,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun refreshPostList(session: Long) {
         val posts = withAuthorizedApi(session) { client -> client.getPosts() }
-        state = state.copy(posts = posts.map { PostSummary(it.slug, it.title, it.draft, it.sha) })
+        state = state.copy(posts = posts.map { PostSummary(it.slug, it.title, it.draft, it.sha, it.pubDate) })
     }
 
     private suspend fun <T> withAuthorizedApi(session: Long, call: (WriterApiClient) -> T): T {
@@ -371,6 +397,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 category = value.optString("category"),
                 draft = value.optBoolean("draft", true),
                 markdown = value.optString("markdown"),
+                image = value.optString("image"),
                 sha = value.optString("sha").takeIf(String::isNotBlank),
             )
         }
@@ -388,6 +415,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         .put("category", category)
         .put("draft", draft)
         .put("markdown", markdown)
+        .put("image", image)
         .put("sha", sha ?: "")
 
     private fun EditablePost.toEditorDocument() = EditorDocument(
@@ -399,6 +427,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         category = category,
         draft = draft,
         markdown = body,
+        image = extraFrontmatter["image"] as? String ?: "",
         sha = sha,
     )
 

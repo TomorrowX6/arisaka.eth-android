@@ -8,14 +8,6 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-data class DeviceAuthorization(
-    val deviceCode: String,
-    val userCode: String,
-    val verificationUri: String,
-    val expiresInSeconds: Long,
-    val intervalSeconds: Int,
-)
-
 data class AuthTokens(
     val accessToken: String,
     val refreshToken: String,
@@ -28,12 +20,6 @@ data class AuthTokens(
 
     fun isRefreshExpired(nowEpochMillis: Long = System.currentTimeMillis()): Boolean =
         nowEpochMillis >= refreshExpiresAtEpochMillis - 60_000L
-}
-
-sealed interface PollResult {
-    data class Pending(val intervalSeconds: Int) : PollResult
-    data class SlowDown(val intervalSeconds: Int) : PollResult
-    data class Authorized(val tokens: AuthTokens) : PollResult
 }
 
 data class UserProfile(
@@ -64,6 +50,8 @@ data class SavePostResult(
     val url: String,
 )
 
+data class UploadedImage(val url: String, val size: Long)
+
 /** HTTP failures expose status and machine-readable code without including secrets in messages. */
 class ApiException(
     val status: Int,
@@ -79,32 +67,18 @@ class WriterApiClient(
 ) {
     private val origin = validateBaseUrl(baseUrl)
 
-    fun beginDeviceAuthorization(): DeviceAuthorization {
-        val body = request("POST", "/api/auth/device", JSONObject()).json()
-        return DeviceAuthorization(
-            deviceCode = body.requiredString("device_code"),
-            userCode = body.requiredString("user_code"),
-            verificationUri = body.requiredString("verification_uri"),
-            expiresInSeconds = body.requiredPositiveLong("expires_in"),
-            intervalSeconds = body.requiredPositiveInt("interval"),
-        )
+    /** Asks the Worker for GitHub's authorize page; the Worker adds the client ID and callback URL. */
+    fun authorizationUrl(state: String, codeChallenge: String): String {
+        val payload = JSONObject().put("state", state).put("code_challenge", codeChallenge)
+        val url = request("POST", "/api/auth/authorize", payload).json().requiredString("authorize_url")
+        if (!url.startsWith("https://github.com/login/oauth/authorize?")) throw ApiException(200, "invalid_authorize_url")
+        return url
     }
 
-    fun pollDeviceAuthorization(deviceCode: String): PollResult {
-        require(deviceCode.isNotBlank()) { "Device code is required" }
-        val response = request("POST", "/api/auth/poll", JSONObject().put("device_code", deviceCode), acceptPending = true)
-        val body = response.json()
-        return when (response.status) {
-            202 -> {
-                if (body.optString("error") != "authorization_pending") throw ApiException(202, "invalid_response")
-                PollResult.Pending(body.requiredPositiveInt("interval"))
-            }
-            429 -> {
-                if (body.optString("error") != "slow_down") throw ApiException(429, "slow_down")
-                PollResult.SlowDown(body.requiredPositiveInt("interval"))
-            }
-            else -> PollResult.Authorized(parseTokens(body))
-        }
+    fun exchangeAuthorizationCode(code: String, codeVerifier: String): AuthTokens {
+        require(code.isNotBlank() && codeVerifier.isNotBlank()) { "Authorization code and verifier are required" }
+        val payload = JSONObject().put("code", code).put("code_verifier", codeVerifier)
+        return parseTokens(request("POST", "/api/auth/exchange", payload).json())
     }
 
     fun refresh(refreshToken: String): AuthTokens {
@@ -170,6 +144,16 @@ class WriterApiClient(
         return request("DELETE", path, authenticated = true).json().requiredString("commitSha")
     }
 
+    /** Stores an already compressed image in R2 and returns its public URL. */
+    fun uploadImage(bytes: ByteArray, contentType: String): UploadedImage {
+        require(bytes.isNotEmpty()) { "Image is empty" }
+        require(contentType.startsWith("image/")) { "Not an image" }
+        val body = request("POST", "/api/images", bytes = bytes, contentType = contentType, authenticated = true).json()
+        val url = body.requiredString("url")
+        if (!url.startsWith("https://")) throw ApiException(200, "invalid_response")
+        return UploadedImage(url, body.requiredPositiveLong("size"))
+    }
+
     private fun parseTokens(body: JSONObject): AuthTokens {
         val now = clock()
         val type = body.requiredString("token_type")
@@ -194,7 +178,8 @@ class WriterApiClient(
         path: String,
         payload: JSONObject? = null,
         authenticated: Boolean = false,
-        acceptPending: Boolean = false,
+        bytes: ByteArray? = payload?.toString()?.toByteArray(StandardCharsets.UTF_8),
+        contentType: String = "application/json; charset=utf-8",
     ): HttpResult {
         val token = if (authenticated) tokenProvider()?.takeIf { it.isNotBlank() }
             ?: throw ApiException(401, "missing_token") else null
@@ -207,15 +192,16 @@ class WriterApiClient(
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "arisaka-writer-android")
             if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
-            if (payload != null) {
+            if (bytes != null) {
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                connection.outputStream.use { it.write(payload.toString().toByteArray(StandardCharsets.UTF_8)) }
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.setRequestProperty("Content-Type", contentType)
+                connection.outputStream.use { it.write(bytes) }
             }
             val status = connection.responseCode
             val response = (if (status in 200..299) connection.inputStream else connection.errorStream)
                 ?.use { it.readBytes().toString(StandardCharsets.UTF_8) }.orEmpty()
-            if (status !in 200..299 && !(acceptPending && status == 429)) {
+            if (status !in 200..299) {
                 val error = parseJson(response)?.opt("error")
                 val code = when (error) {
                     is JSONObject -> error.optString("code").takeIf { it.isNotBlank() }
@@ -276,10 +262,4 @@ private fun JSONObject.requiredPositiveLong(key: String): Long {
     val value = number.toLong()
     if (value <= 0 || number.toDouble() != value.toDouble()) throw ApiException(200, "invalid_response")
     return value
-}
-
-private fun JSONObject.requiredPositiveInt(key: String): Int {
-    val value = requiredPositiveLong(key)
-    if (value > Int.MAX_VALUE) throw ApiException(200, "invalid_response")
-    return value.toInt()
 }

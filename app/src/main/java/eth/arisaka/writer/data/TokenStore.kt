@@ -58,6 +58,40 @@ class TokenStore(context: Context) {
     fun clear() = encrypted.clear()
 }
 
+/** The state and PKCE verifier of a browser sign-in, kept in case Android stops the app while GitHub is open. */
+class PendingAuthorizationStore(context: Context) {
+    private val encrypted = EncryptedPreferenceStore(
+        context,
+        preferencesName = "arisaka_writer_oauth",
+        keyAlias = "arisaka_writer_oauth_v1",
+    )
+
+    fun save(pending: PendingAuthorization) {
+        val record = JSONObject()
+            .put("state", pending.state)
+            .put("code_verifier", pending.codeVerifier)
+            .put("created_at", pending.createdAtEpochMillis)
+        encrypted.save(record.toString())
+    }
+
+    fun load(): PendingAuthorization? {
+        val plaintext = encrypted.load() ?: return null
+        return try {
+            val record = JSONObject(plaintext)
+            PendingAuthorization(
+                state = record.getString("state"),
+                codeVerifier = record.getString("code_verifier"),
+                createdAtEpochMillis = record.getLong("created_at"),
+            )
+        } catch (_: JSONException) {
+            clear()
+            null
+        }
+    }
+
+    fun clear() = encrypted.clear()
+}
+
 /** One private editor draft, stored as an encrypted JSON or Markdown string. */
 class LocalDraftStore(context: Context) {
     private val encrypted = EncryptedPreferenceStore(

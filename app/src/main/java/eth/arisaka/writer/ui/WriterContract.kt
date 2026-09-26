@@ -10,6 +10,8 @@ data class EditorDocument(
     val category: String = "",
     val draft: Boolean = true,
     val markdown: String = "",
+    /** The cover image (frontmatter `image`); a URL or a path relative to the post. */
+    val image: String = "",
     val sha: String? = null,
 )
 
@@ -18,29 +20,26 @@ data class PostSummary(
     val title: String? = null,
     val draft: Boolean? = null,
     val sha: String? = null,
-)
-
-data class DeviceAuthorization(
-    val userCode: String,
-    val verificationUri: String,
-    val expiresAt: String,
+    val date: String? = null,
 )
 
 data class WriterUiState(
     val account: String? = null,
-    val deviceAuth: DeviceAuthorization? = null,
+    /** GitHub's sign-in page, set until the activity has opened it in a Custom Tab. */
+    val authorizeUrl: String? = null,
     val posts: List<PostSummary> = emptyList(),
     val document: EditorDocument = EditorDocument(),
     /** Increment only when opening or replacing a document, never for ordinary edits or save status. */
     val documentRevision: Int = 0,
     val busy: Boolean = false,
+    /** True while the open document has changes that are not on GitHub yet. */
+    val dirty: Boolean = false,
     val message: String? = null,
     val error: String? = null,
 )
 
 sealed interface WriterAction {
     data object StartLogin : WriterAction
-    data object OpenVerification : WriterAction
     data object Logout : WriterAction
     data object NewPost : WriterAction
     data class OpenPost(val slug: String) : WriterAction
@@ -48,4 +47,6 @@ sealed interface WriterAction {
     data class Save(val document: EditorDocument) : WriterAction
     data class DeletePost(val slug: String, val sha: String) : WriterAction
     data object RefreshPosts : WriterAction
+    /** Drops unsaved changes: back to the loaded post, or to a blank one. */
+    data object DiscardChanges : WriterAction
 }

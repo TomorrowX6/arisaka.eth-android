@@ -3,6 +3,7 @@ package eth.arisaka.writer.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
@@ -62,12 +62,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import eth.arisaka.writer.R
 import eth.arisaka.writer.data.ApiException
 import eth.arisaka.writer.ui.editor.BlockEditorPage
 import eth.arisaka.writer.ui.editor.BlockEditorState
@@ -379,10 +382,11 @@ private fun LibraryScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surface),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(30.dp).background(colors.primaryContainer, RoundedCornerShape(8.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("A", fontWeight = FontWeight.Bold, color = colors.onPrimaryContainer) }
+                        Image(
+                            painter = painterResource(R.drawable.arisaka_frog),
+                            contentDescription = null,
+                            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("arisaka.eth", style = MaterialTheme.typography.titleMedium)
@@ -562,10 +566,11 @@ private fun ConnectionScreen(state: WriterUiState, onAction: (WriterAction) -> U
             Modifier.fillMaxSize().padding(padding).padding(28.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                Modifier.size(56.dp).background(colors.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Outlined.EditNote, contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(30.dp)) }
+            Image(
+                painter = painterResource(R.drawable.arisaka_frog),
+                contentDescription = null,
+                modifier = Modifier.size(56.dp).clip(CircleShape),
+            )
             Spacer(Modifier.height(20.dp))
             Text("Arisaka Writer", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(6.dp))

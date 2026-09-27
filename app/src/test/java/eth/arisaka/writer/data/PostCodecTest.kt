@@ -59,21 +59,37 @@ customNote: 'x: y'
     }
 
     @Test
-    fun rejectsEncryptedAndPasswordFieldsBeforeEditing() {
+    fun readsEncryptedPostsAndChecksTheirPasswordSettingsLikeTheBlog() {
         val encrypted = """---
 title: Secret
 published: 2026-09-24
 encrypted: true
-passwordEnv: PRIVATE_PASSWORD
+password: 'p@ss: word'
+passwordHint: 'the usual'
 ---
 hidden
 """
+        val post = PostCodec.parse("secret", encrypted)
+        assertEquals(mapOf("encrypted" to true, "password" to "p@ss: word", "passwordHint" to "the usual"), post.extraFrontmatter)
+        assertEquals(post.extraFrontmatter, PostCodec.parse("secret", PostCodec.serialize(post)).extraFrontmatter)
+        val byEnv = PostCodec.parse("env", "---\ntitle: Env\npublished: 2026-09-24\nencrypted: true\npasswordEnv: PRIVATE_PASSWORD\n---\nx")
+        assertEquals("PRIVATE_PASSWORD", byEnv.extraFrontmatter["passwordEnv"])
 
-        try {
-            PostCodec.parse("secret", encrypted)
-            fail("Encrypted posts must not become editable")
-        } catch (error: UnsupportedPostException) {
-            assertTrue(error.message.orEmpty().contains("encrypted", ignoreCase = true))
+        val base = EditablePost(slug = "safe", title = "Title", published = "2026-09-24")
+        listOf(
+            mapOf("encrypted" to true),
+            mapOf("encrypted" to true, "password" to "a", "passwordEnv" to "A"),
+            mapOf("encrypted" to true, "passwordEnv" to "lower"),
+            mapOf("encrypted" to true, "passwordEnv" to "PUBLIC_A"),
+            mapOf("encrypted" to "yes", "password" to "a"),
+            mapOf("encrypted" to true, "password" to 123),
+        ).forEach { extras ->
+            try {
+                PostCodec.serialize(base.copy(extraFrontmatter = extras))
+                fail("Accepted password settings the blog cannot build: $extras")
+            } catch (_: IllegalArgumentException) {
+                // Expected.
+            }
         }
     }
 

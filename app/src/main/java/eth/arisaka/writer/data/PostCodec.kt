@@ -23,14 +23,17 @@ data class EditablePost(
     val sha: String? = null,
 )
 
-class UnsupportedPostException(message: String) : IllegalArgumentException(message)
-
-/** Converts the site's Markdown and YAML frontmatter without discarding unrelated metadata. */
+/**
+ * Converts the site's Markdown and YAML frontmatter without discarding unrelated metadata. Encrypted posts
+ * keep their password settings (encrypted, password or passwordEnv, passwordHint) in that metadata, checked
+ * by the same rules as the blog's content schema.
+ */
 object PostCodec {
     private val slugPattern = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$")
     private val frontmatterPattern = Regex("\\A---\\r?\\n(.*?)\\r?\\n---(?:\\r?\\n|\\z)", RegexOption.DOT_MATCHES_ALL)
     private val knownKeys = setOf("title", "published", "description", "tags", "category", "draft")
     private val passwordKeys = setOf("password", "passwordEnv", "passwordHint")
+    private val passwordEnvPattern = Regex("^[A-Z_][A-Z0-9_]*$")
 
     fun validateSlug(slug: String): String {
         require(slugPattern.matches(slug)) { "Use a single safe article slug" }
@@ -59,9 +62,7 @@ object PostCodec {
             require(key is String) { "Article frontmatter keys must be strings" }
             metadata[key] = value
         }
-        if (metadata["encrypted"] == true || passwordKeys.any { !metadata[it].toStringValue().isNullOrBlank() }) {
-            throw UnsupportedPostException("Encrypted/password-protected articles cannot be edited here")
-        }
+        validateEncryption(metadata)
         val title = requiredString(metadata, "title")
         val published = dateString(metadata["published"])
         val description = optionalString(metadata, "description")
@@ -103,11 +104,7 @@ object PostCodec {
         require(post.tags.none { tag -> tag.any { it == ',' || it == '[' || it == ']' || it == '{' || it == '}' } }) {
             "Tags cannot contain commas or brackets"
         }
-        if (post.extraFrontmatter["encrypted"] == true || passwordKeys.any {
-                !post.extraFrontmatter[it].toStringValue().isNullOrBlank()
-            }) {
-            throw UnsupportedPostException("Encrypted/password-protected articles cannot be edited here")
-        }
+        validateEncryption(post.extraFrontmatter)
         val lines = mutableListOf(
             "title: ${yamlString(post.title)}",
             "published: $date",
@@ -174,6 +171,20 @@ object PostCodec {
         }
     }
 
+    /** The blog encrypts the post with the password in the file or in the named variable: exactly one. */
+    private fun validateEncryption(fields: Map<String, Any?>) {
+        fields["encrypted"]?.let { require(it is Boolean) { "encrypted 必须是 true 或 false" } }
+        passwordKeys.forEach { key -> fields[key]?.let { require(it is String) { "$key 必须是文本" } } }
+        if (fields["encrypted"] != true) return
+        val password = fields["password"] as? String ?: ""
+        val passwordEnv = fields["passwordEnv"] as? String ?: ""
+        require(password.isNotEmpty() || passwordEnv.isNotEmpty()) { "加密文章需要设置密码" }
+        require(password.isEmpty() || passwordEnv.isEmpty()) { "密码和 passwordEnv 只能设置一个" }
+        require(passwordEnv.isEmpty() || (passwordEnvPattern.matches(passwordEnv) && !passwordEnv.startsWith("PUBLIC_"))) {
+            "passwordEnv 须为大写字母、数字和下划线，且不以 PUBLIC_ 开头"
+        }
+    }
+
     private fun yamlString(value: String): String = buildString {
         append('"')
         value.forEach { char ->
@@ -189,9 +200,4 @@ object PostCodec {
         append('"')
     }
 
-    private fun Any?.toStringValue(): String? = when (this) {
-        null -> null
-        is String -> this
-        else -> this.toString()
-    }
 }

@@ -23,6 +23,7 @@ import eth.arisaka.writer.ui.PostSummary
 import eth.arisaka.writer.ui.WriterAction
 import eth.arisaka.writer.ui.WriterUiState
 import eth.arisaka.writer.ui.differsFrom
+import eth.arisaka.writer.ui.frontmatterOver
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -295,10 +296,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     category = document.category.trim(),
                     draft = document.draft,
                     body = document.markdown,
-                    extraFrontmatter = (prior?.extraFrontmatter ?: emptyMap()).let { extras ->
-                        val cover = document.image.trim()
-                        if (cover.isEmpty()) extras - "image" else extras + ("image" to cover)
-                    },
+                    extraFrontmatter = document.frontmatterOver(prior?.extraFrontmatter ?: emptyMap()),
                     sha = document.sha,
                 )
                 val content = PostCodec.serialize(post)
@@ -380,7 +378,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun refreshPostList(session: Long) {
         val posts = withAuthorizedApi(session) { client -> client.getPosts() }
-        state = state.copy(posts = posts.map { PostSummary(it.slug, it.title, it.draft, it.sha, it.pubDate) })
+        state = state.copy(posts = posts.map { PostSummary(it.slug, it.title, it.draft, it.sha, it.pubDate, it.encrypted) })
     }
 
     private suspend fun <T> withAuthorizedApi(session: Long, call: (WriterApiClient) -> T): T {
@@ -428,6 +426,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 draft = value.optBoolean("draft", true),
                 markdown = value.optString("markdown"),
                 image = value.optString("image"),
+                encrypted = value.optBoolean("encrypted", false),
+                password = value.optString("password"),
+                passwordHint = value.optString("passwordHint"),
+                passwordEnv = value.optString("passwordEnv"),
                 sha = value.optString("sha").takeIf(String::isNotBlank),
             )
         }
@@ -446,6 +448,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         .put("draft", draft)
         .put("markdown", markdown)
         .put("image", image)
+        .put("encrypted", encrypted)
+        .put("password", password)
+        .put("passwordHint", passwordHint)
+        .put("passwordEnv", passwordEnv)
         .put("sha", sha ?: "")
 
     private fun EditablePost.toEditorDocument() = EditorDocument(
@@ -458,6 +464,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         draft = draft,
         markdown = body,
         image = extraFrontmatter["image"] as? String ?: "",
+        encrypted = extraFrontmatter["encrypted"] == true,
+        password = extraFrontmatter["password"] as? String ?: "",
+        passwordHint = extraFrontmatter["passwordHint"] as? String ?: "",
+        passwordEnv = extraFrontmatter["passwordEnv"] as? String ?: "",
         sha = sha,
     )
 

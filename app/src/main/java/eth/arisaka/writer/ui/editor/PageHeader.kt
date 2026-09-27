@@ -27,10 +27,14 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -59,6 +63,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
@@ -129,6 +136,7 @@ fun PageHeader(
                     document.tags.split(',', '，').map(String::trim).filter(String::isNotEmpty).joinToString(" "),
                     document.category,
                     if (document.draft) "草稿" else "公开",
+                    if (document.encrypted) "已加密" else "",
                 ).filter(String::isNotBlank).joinToString(" · ")
                 Text(
                     if (expanded) "属性" else summary,
@@ -282,6 +290,53 @@ private fun Properties(document: EditorDocument, isNew: Boolean, onChange: (Edit
                 )
             }
         }
+        Property(Icons.Outlined.Lock, "加密") {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (document.encrypted) colors.primaryContainer else colors.surfaceContainerHighest,
+                modifier = Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(6.dp))
+                    .clickable { onChange(document.copy(encrypted = !document.encrypted)) },
+            ) {
+                Text(
+                    if (document.encrypted) "已加密" else "未加密",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (document.encrypted) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (document.encrypted) {
+            Property(Icons.Outlined.Key, "密码") {
+                if (document.passwordEnv.isNotEmpty()) {
+                    Text(
+                        "环境变量 ${document.passwordEnv}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                } else {
+                    var visible by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InlineField(
+                            value = document.password,
+                            placeholder = "添加密码",
+                            onValueChange = { onChange(document.copy(password = it.replace("\n", "").replace("\r", ""))) },
+                            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                            password = !visible,
+                        )
+                        Icon(
+                            if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (visible) "隐藏密码" else "显示密码",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).clickable { visible = !visible }.padding(8.dp),
+                        )
+                    }
+                }
+            }
+            Property(Icons.AutoMirrored.Outlined.HelpOutline, "密码提示") {
+                InlineField(document.passwordHint, "添加提示", { onChange(document.copy(passwordHint = it.replace('\n', ' '))) })
+            }
+        }
     }
     if (picking) {
         val initial = runCatching { LocalDate.parse(document.published) }.getOrNull() ?: LocalDate.now()
@@ -323,6 +378,7 @@ private fun InlineField(
     singleLine: Boolean = true,
     imeAction: ImeAction = ImeAction.Default,
     onDone: () -> Unit = {},
+    password: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val style: TextStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface)
@@ -332,7 +388,12 @@ private fun InlineField(
         singleLine = singleLine,
         textStyle = style,
         cursorBrush = SolidColor(colors.primary),
-        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardOptions = KeyboardOptions(
+            imeAction = imeAction,
+            keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+            autoCorrectEnabled = !password,
+        ),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = modifier,
         decorationBox = { inner ->

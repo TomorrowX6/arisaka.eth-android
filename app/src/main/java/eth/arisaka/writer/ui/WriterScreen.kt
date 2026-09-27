@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -506,7 +507,12 @@ private fun LibraryScreen(
                             .padding(horizontal = 4.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.Description, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        Icon(
+                            if (post.encrypted == true) Icons.Outlined.Lock else Icons.Outlined.Description,
+                            contentDescription = if (post.encrypted == true) "已加密" else null,
+                            tint = if (post.encrypted == true) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(

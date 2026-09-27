@@ -34,6 +34,7 @@ data class PostSummary(
     val description: String?,
     val pubDate: String?,
     val draft: Boolean?,
+    val encrypted: Boolean?,
     val sha: String?,
 )
 
@@ -107,6 +108,7 @@ class WriterApiClient(
                 description = item.optionalString("description"),
                 pubDate = item.optionalString("pubDate"),
                 draft = item.optionalBoolean("draft"),
+                encrypted = item.optionalBoolean("encrypted"),
                 sha = item.optionalString("sha"),
             )
         }

@@ -15,6 +15,23 @@ data class EditorDocument(
     val sha: String? = null,
 )
 
+/**
+ * Whether this differs from [baseline] by more than surrounding whitespace. An empty block editor hands
+ * back a trailing newline, which alone must not count as an unsaved change.
+ */
+fun EditorDocument.differsFrom(baseline: EditorDocument): Boolean = normalized() != baseline.normalized()
+
+private fun EditorDocument.normalized() = copy(
+    slug = slug.trim(),
+    title = title.trim(),
+    published = published.trim(),
+    description = description.trim(),
+    tags = tags.trim(),
+    category = category.trim(),
+    markdown = markdown.trim(),
+    image = image.trim(),
+)
+
 data class PostSummary(
     val slug: String,
     val title: String? = null,

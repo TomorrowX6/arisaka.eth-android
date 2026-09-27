@@ -85,6 +85,7 @@ fun WriterScreen(
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var pendingOpenRevision by remember { mutableStateOf<Int?>(null) }
     var pendingDelete by remember { mutableStateOf<PostSummary?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.documentRevision, state.error) {
         val pending = pendingOpenRevision ?: return@LaunchedEffect
@@ -103,6 +104,7 @@ fun WriterScreen(
             onAction = onAction,
             onUploadImage = onUploadImage,
             onBack = { showEditor = false },
+            onDiscard = { confirmDiscard = true },
             onDelete = { pendingDelete = it },
         )
         state.account == null -> ConnectionScreen(state, onAction)
@@ -130,7 +132,24 @@ fun WriterScreen(
                 }
                 onAction(WriterAction.NewPost)
             },
+            onDiscard = { confirmDiscard = true },
             onDelete = { pendingDelete = it },
+        )
+    }
+
+    // Discarding cannot be undone, so it always asks first.
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("放弃修改？") },
+            text = { Text("未保存的修改会被丢弃，无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    onAction(WriterAction.DiscardChanges)
+                }) { Text("放弃", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("取消") } },
         )
     }
 
@@ -162,6 +181,7 @@ private fun EditorScreen(
     onAction: (WriterAction) -> Unit,
     onUploadImage: suspend (Uri) -> String,
     onBack: () -> Unit,
+    onDiscard: () -> Unit,
     onDelete: (PostSummary) -> Unit,
 ) {
     val revision = state.documentRevision
@@ -260,7 +280,7 @@ private fun EditorScreen(
                                 enabled = state.dirty && !state.busy,
                                 onClick = {
                                     menu = false
-                                    onAction(WriterAction.DiscardChanges)
+                                    onDiscard()
                                 },
                             )
                             val sha = document.sha
@@ -339,6 +359,7 @@ private fun LibraryScreen(
     onContinue: () -> Unit,
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
+    onDiscard: () -> Unit,
     onDelete: (PostSummary) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -428,7 +449,9 @@ private fun LibraryScreen(
                 }
             }
             item { Box(Modifier.padding(bottom = 8.dp)) { Feedback(state) } }
-            if (state.dirty && state.document.hasEditableContent()) {
+            // Opening or creating another post is refused while there are unsaved changes, so whenever there
+            // are some this card offers a way back to them or out of them.
+            if (state.dirty) {
                 item {
                     Surface(
                         color = colors.secondaryContainer,
@@ -446,7 +469,7 @@ private fun LibraryScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilledTonalButton(onClick = onContinue) { Text("继续编辑") }
-                                OutlinedButton(onClick = { onAction(WriterAction.DiscardChanges) }, enabled = !state.busy) { Text("放弃修改") }
+                                OutlinedButton(onClick = onDiscard, enabled = !state.busy) { Text("放弃修改") }
                             }
                         }
                     }
@@ -582,7 +605,3 @@ private fun uploadErrorText(error: Exception): String = when (error) {
     is IOException -> error.message ?: "网络错误"
     else -> error.message ?: "上传失败"
 }
-
-private fun EditorDocument.hasEditableContent(): Boolean =
-    slug.isNotBlank() || title.isNotBlank() || description.isNotBlank() ||
-        tags.isNotBlank() || category.isNotBlank() || markdown.isNotBlank() || sha != null

@@ -22,6 +22,7 @@ import eth.arisaka.writer.ui.EditorDocument
 import eth.arisaka.writer.ui.PostSummary
 import eth.arisaka.writer.ui.WriterAction
 import eth.arisaka.writer.ui.WriterUiState
+import eth.arisaka.writer.ui.differsFrom
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,15 +51,29 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
             if (state.dirty != value) state = state.copy(dirty = value)
         }
 
+    private val restoredDraft = restoreDraft()
+
+    /**
+     * The document as last opened, created, discarded or saved. Edits are unsaved only while they differ
+     * from it. A restored draft of a saved post has none, because the saved version is not kept locally.
+     */
+    private var baseline: EditorDocument? = when {
+        restoredDraft == null -> blankDocument()
+        restoredDraft.sha == null -> EditorDocument(published = restoredDraft.published)
+        else -> null
+    }
+
     var state by mutableStateOf(
         WriterUiState(
-            document = restoreDraft() ?: blankDocument(),
+            document = restoredDraft ?: blankDocument(),
         ),
     )
         private set
 
     init {
-        dirty = draftStore.load() != null
+        dirty = restoredDraft != null && baseline.let { it == null || restoredDraft.differsFrom(it) }
+        // An untouched new post was saved as a draft by earlier versions; it holds nothing to keep.
+        if (restoredDraft != null && !dirty) draftStore.clear()
         if (tokenStore.load() != null) {
             refreshAccountAndPosts()
         }
@@ -182,8 +197,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         draftJob?.cancel()
         draftStore.clear()
         dirty = false
+        val restored = loadedPost?.toEditorDocument() ?: blankDocument()
+        baseline = restored
         state = state.copy(
-            document = loadedPost?.toEditorDocument() ?: blankDocument(),
+            document = restored,
             documentRevision = state.documentRevision + 1,
             message = null,
             error = null,
@@ -197,8 +214,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
         }
         loadedPost = null
         draftStore.clear()
+        val blank = blankDocument()
+        baseline = blank
         state = state.copy(
-            document = blankDocument(),
+            document = blank,
             documentRevision = state.documentRevision + 1,
             message = null,
             error = null,
@@ -219,8 +238,10 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 loadedPost = parsed
                 draftStore.clear()
                 dirty = false
+                val opened = parsed.toEditorDocument()
+                baseline = opened
                 state = state.copy(
-                    document = parsed.toEditorDocument(),
+                    document = opened,
                     documentRevision = state.documentRevision + 1,
                 )
             } catch (cancelled: CancellationException) {
@@ -235,8 +256,13 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun updateDocument(document: EditorDocument) {
         state = state.copy(document = document, error = null, message = null)
-        dirty = true
         draftJob?.cancel()
+        dirty = baseline?.let(document::differsFrom) ?: true
+        if (!dirty) {
+            // Back to the version on GitHub, or still an empty new post: there is nothing to keep.
+            draftStore.clear()
+            return
+        }
         draftJob = viewModelScope.launch {
             delay(500)
             withContext(Dispatchers.IO) { draftStore.save(document.toJson().toString()) }
@@ -278,6 +304,7 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                 val content = PostCodec.serialize(post)
                 val result = withAuthorizedApi(session) { client -> client.savePost(post.slug, content, post.sha) }
                 loadedPost = post.copy(sha = result.sha)
+                baseline = document.copy(sha = result.sha)
                 val unchangedSinceSubmit = state.document == document
                 state = state.copy(
                     document = state.document.copy(
@@ -313,7 +340,9 @@ class WriterViewModel(application: Application) : AndroidViewModel(application) 
                     dirty = false
                     draftJob?.cancel()
                     draftStore.clear()
-                    state = state.copy(document = blankDocument(), documentRevision = state.documentRevision + 1)
+                    val blank = blankDocument()
+                    baseline = blank
+                    state = state.copy(document = blank, documentRevision = state.documentRevision + 1)
                 }
                 state = state.copy(
                     posts = state.posts.filterNot { it.slug == slug },
